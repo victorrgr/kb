@@ -14,9 +14,12 @@ and general reasoning -> it is noise that dilutes retrieval -> DROP. If the cold
 misses/contradicts it, the note carries something the model can't produce on its own ->
 GOLD -> KEEP. If the cold answer reproduces only the GENERIC part while the note also
 holds a local/domain fact -> TRIM to that delta (cut the regenerable tutorial, keep the
-fact). (A note derivable from the *code* but not from training is kept: the cold
-baseline has no repo access, so it cannot reproduce code-hidden facts — exactly the
-"from the code but cross-file / hidden -> SAVE" half of GATE 2.)
+fact). (GATE 2 nuance, revised 2026-07-02: a cross-file/hidden FACT — the existence and
+contract of a util/hook/convention — is still KEPT (the cold baseline has no repo, so it
+cannot reproduce it). But a step-by-step WALKTHROUGH of how one method works internally is
+NOT: a future engineer reconstructs it by reading that method, so it is a tutorial of the
+source, not knowledge. The judge cuts such walkthroughs directly from the note text —
+existence/contract = keep, internal walkthrough = cut.)
 
 Producer-agnostic: runs on whatever learning files a capture/finalize call wrote or
 modified (covers BOTH; never touches human edits made between syncs), and also as a
@@ -151,15 +154,28 @@ Its ANSWER (this is the evidence of what is regenerable from training):
 The full NOTE under judgement:
 <<NOTE>>
 
-Classify the NOTE against the baseline, strictly:
-- DROP — the baseline already states ALL of the note's substance (clearly, as primary points); nothing project/domain-specific survives. The note is redundant noise.
-- TRIM — the baseline reproduces the GENERAL/common part (a framework how-to, a best practice, the obvious reasoning), but the note ALSO carries specific things the baseline could NOT know (a project/domain fact, a magic constant or enum, a local constraint, a concrete config/contract, exact symbol names). Keep ONLY those; cut the regenerable tutorial.
-- KEEP — the note's CORE is something the baseline missed (gold as-is), OR it is already all-delta with nothing generic to cut.
+Two kinds of content are REGENERABLE and must be cut; one kind is GOLD and must be kept.
+
+REGENERABLE (cut):
+  (a) TRAINING — the baseline answer already states it (a framework how-to, a best practice, obvious reasoning). Evidence: it appears in the baseline above.
+  (b) CODE-WALKTHROUGH — a passage that narrates, step by step, how ONE named method/class in this codebase works internally ("it normalizes, then masks X, looks up Y, then throws Z"). A future engineer reconstructs this by opening that file, so storing it is a tutorial of the source. Judge this DIRECTLY from the note (the cold baseline has no repo, so it cannot surface it): sequential "the method does A then B then C" describing one unit's mechanism = walkthrough.
+
+GOLD (keep — regenerable from NEITHER training NOR reading the code):
+  - a symptom→root-cause the code does not say out loud — a misleading error / a trap you only learn by debugging ("error X does NOT mean the obvious cause Y; it's Z");
+  - a decision / rationale / trade-off ("widen the char class, not the map — map is closed, names infinite, superset-safe");
+  - a magic constant or enum meaning, a local config/contract value, exact symbol names, [[wikilinks]];
+  - the EXISTENCE + contract/role of a cross-file element ("X is THE single hook for Y; called from A and B; don't spread it") — a where/rule learned by exploring, NOT the method's internal steps.
+
+Classify the NOTE, strictly:
+- DROP — everything is regenerable, (a) and/or (b); no gold survives. Redundant noise.
+- TRIM — cut the regenerable (a)/(b) parts, keep the gold. A note that mixes a walkthrough or a generic how-to with a real lesson is TRIM.
+- KEEP — already all-gold, nothing regenerable to cut.
 
 Rules:
 - Conservative: if unsure between two, pick the SAFER one (KEEP over TRIM over DROP). Only DROP/TRIM when clear-cut.
+- A cross-file contract / existence statement is NOT a walkthrough — never trim it. Trim as a walkthrough only when the passage narrates the INTERNAL steps of a single unit.
 - "confidence": "high" only when clear-cut; otherwise "low" (the caller then KEEPs).
-- For TRIM, the rewrite MUST preserve EVERY project/domain-specific fact, constant, enum, contract, local constraint, config value, code symbol and [[wikilink]] — lose nothing local; cut only what the baseline clearly reproduced. Keep the `---` frontmatter (you may tighten its description). Write in the note's language.
+- For TRIM, the rewrite MUST preserve EVERY project/domain-specific fact, constant, enum, contract, local constraint, config value, code symbol and [[wikilink]] — lose nothing local; cut only the regenerable (a)/(b) parts. You MAY keep a single sentence of mechanism if the lesson is unintelligible without it, but never the full walkthrough. Keep the `---` frontmatter (you may tighten its description). Write in the note's language.
 
 Output format EXACTLY:
 VERDICT: KEEP | TRIM | DROP

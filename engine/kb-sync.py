@@ -1505,7 +1505,21 @@ content is almost certainly a diary entry → SKIP.
 **Write the delta, not a tutorial.** Lead with the surprising part — the fact/gotcha/
 decision the model wouldn't already say. Strip what a competent dev already knows (what
 the framework is, standard API usage). If nothing non-regenerable survives the strip,
-SKIP rather than create the file."""
+SKIP rather than create the file.
+- Do NOT narrate how ONE method/class works internally, step by step ("it normalizes, then
+  masks X, looks up Y, then throws Z"). That is a WALKTHROUGH of code a future engineer
+  reconstructs by opening that file — regenerable-by-reading even when a cold model can't
+  guess it, so it is NOT the "from the code but cross-file / hidden" half of GATE 2. Keep
+  instead only what reading the code does NOT give: the misleading symptom→root-cause a bug
+  revealed ("`ERRO_RASTREIO_TRADUCAO` does NOT mean a missing map entry — the mask regex
+  left a char out, a value leaked into the template, the exact lookup failed"), the fix
+  DECISION + rationale ("widen the mask char class, not the map — the map is closed and
+  names are infinite; additive/superset-safe"), a magic constant's meaning, a PR-confirmed rule.
+- DO keep the EXISTENCE + contract/role of a cross-file element — "`realizaOperacoesAposEmissao`
+  is THE single hook for post-emission work; called from the MB and the REST; don't spread it"
+  — a where/rule you only learn by exploring the codebase, NOT a step-by-step of the method's
+  internals. Rule of thumb: existence + contract = SAVE; internal walkthrough = CUT. When a
+  note mixes both, keep the contract + the lesson and drop the walkthrough."""
 
 
 def capture_prompt(cfg, workspace, repo, branch, tipo, slug, folder_rel, default, commits, stat, diff, hints, pre_extracted: str = ""):
