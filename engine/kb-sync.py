@@ -1522,12 +1522,26 @@ SKIP rather than create the file.
   note mixes both, keep the contract + the lesson and drop the walkthrough."""
 
 
-def capture_prompt(cfg, workspace, repo, branch, tipo, slug, folder_rel, default, commits, stat, diff, hints, pre_extracted: str = ""):
+def capture_prompt(cfg, workspace, repo, branch, tipo, slug, folder_rel, default, commits, stat, diff, hints, pre_extracted: str = "", merged: bool = False):
     vault = cfg["vault"]
     hints_block = "" if pre_extracted else format_session_hints_block(hints)
     folder = f"{workspace}/{repo.name}/{folder_rel}"
     type_line = f"type: {tipo}\n" if tipo else ""
     pre_block = f"\n{pre_extracted}\n" if pre_extracted else ""
+    # Backfill = the branch already merged before any ticket existed. Finalize (which has
+    # the authoritative landed diff) runs in the SAME pass and authors the knowledge; if
+    # capture also authored a learning here they'd be same-run twins. So a backfill capture
+    # only seeds the _index skeleton and defers ALL learnings to finalize (single author).
+    merged_banner = (
+        "\n**ALREADY-MERGED (backfill) MODE — skeleton only.** This branch already landed in "
+        "production; the finalize pass (which has the authoritative landed diff) is the SOLE author "
+        "of knowledge for this ticket. In THIS pass do steps 1, 2 and 5 ONLY: create/seed "
+        f"`{vault}/{folder}/_index.md` (frontmatter + apparent_problem from the commits/diff). Do NOT "
+        "create, edit, audit, or propose ANY `Learnings/*.md` — SKIP steps 3-4 entirely; emit no "
+        "ADDS/CONFIRMS/ADJUSTS/REFUTES. Your KB-COUNTS line MUST be `confirms=0 refutes=0 adjusts=0 "
+        "adds=0`. A learning written here would duplicate what finalize is about to author (a "
+        "same-run twin).\n"
+    ) if merged else ""
     if pre_extracted:
         step3_text = (
             "3. **Audit mode (pre-fetched):** project- and workspace-scope learnings are in the "
@@ -1554,7 +1568,7 @@ Workspace folder: `{workspace}/`
 Project folder: `{workspace}/{repo.name}/`
 Branch: `{branch}` (the branch name is the KB match key; type={tipo or '—'}, slug={slug})
 Default branch: {default}
-
+{merged_banner}
 Recent commits by user on this branch:
 ```
 {chr(10).join(commits[:50])}
@@ -2316,7 +2330,7 @@ def main():
                 pre_extracted = build_pre_extracted_block(topk_l, topk_t, Path(cfg["vault"])) if (topk_l or topk_t) else ""
                 if pre_extracted:
                     print(f"    [embed] injected: {len(topk_l)} learnings + {len(topk_t)} transcript turns")
-                prompt = capture_prompt(cfg, ws["name"], repo, branch, tipo, slug, folder_rel, base, commits, stat, diff, hints, pre_extracted=pre_extracted)
+                prompt = capture_prompt(cfg, ws["name"], repo, branch, tipo, slug, folder_rel, base, commits, stat, diff, hints, pre_extracted=pre_extracted, merged=backfill)
                 rc, out, err = claude_run(prompt, max_turns, args.dry_run)
                 captures += 1
                 bumped = rc == 0 and not args.dry_run
