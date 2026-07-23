@@ -59,6 +59,11 @@ try:
 except Exception:  # pragma: no cover - kb_config is always a sibling in deploy
     kb_config = None
 
+# The worth-saving gate (single source, shared with kb-sync). Mandatory: the map
+# pass DROPs by this bar, so running with a stale paraphrase instead would apply
+# an older policy to the whole vault. Import error -> loud CLI failure.
+import kb_gate
+
 DEFAULT_CAP = 6          # projects consolidated per run (rest deferred)
 DEFAULT_MAX_TURNS = 40
 PER_CALL_TOKEN_CEILING = 60000   # soft ceiling per map call; a project over it is flagged to split
@@ -337,18 +342,22 @@ Task — consolidate ONLY this project's learnings:
 Hard rules:
 - DETERMINISTIC: reference every source by its exact vault path. Never guess.
 - One insight = one file. Prefer editing/merging over creating near-duplicates.
-- DROP a learning that is regenerable from general engineering knowledge — a strong model
-  would emit it without the note (a generic framework how-to, a standard best practice, a
-  changelog of the diff). Trace it in `## Consolidation history`. This branch is human-reviewed,
-  so deleting here is safe. (Same bar capture/finalize apply via verify-by-ablation.)
+- DROP a learning that fails the worth-saving test below — the SAME bar capture and
+  finalize apply (single source: kb_gate); a merged/rewritten survivor must also pass
+  it, so cut event-bound diary lines and regenerable tutorial while folding. Trace
+  every such drop/cut in `## Consolidation history`. This branch is human-reviewed,
+  so deleting here is safe.
 - Every deletion or rewrite leaves a `## Consolidation history` trace naming its
   sources — a reviewer must be able to see what happened and why.
 - Touch ONLY files under `{workspace}/{project}/`. Cross-project work is a later
   pass. Do not edit any `_index.md` status.
 - YAML rules: long fields use literal `|-`; tags as `[a, b, c]`. English keys.
 
+{kb_gate.WORTH_SAVING_TEST}
+
 Report (plain text, brief): merged (survivor <- sources), contradictions resolved,
-stale flagged/removed, and the `### Promotion suggestions` list.
+dropped by the worth-saving test, stale flagged/removed, and the
+`### Promotion suggestions` list.
 """
 
 

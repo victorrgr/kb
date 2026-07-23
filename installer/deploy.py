@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 # --- Manifest ----------------------------------------------------------------
-ENGINE_FILES = ["kb.py", "kb_config.py", "kb_retrieve.py", "kb_mcp.py",
+ENGINE_FILES = ["kb.py", "kb_config.py", "kb_gate.py", "kb_retrieve.py", "kb_mcp.py",
                 "kb-sync.py", "kb_verify.py", "kb_dedup.py", "kb-embed.py",
                 "kb-embed-daemon.py", "kb-consolidate.py"]
 
