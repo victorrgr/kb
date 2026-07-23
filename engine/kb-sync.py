@@ -1246,7 +1246,8 @@ def claude_run(prompt: str, max_turns: int, dry_run: bool):
     if dry_run:
         print(f"  [DRY] would invoke claude --print (--max-turns={max_turns}, prompt={len(prompt)} chars)")
         return 0, "", ""
-    cmd = ["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+    cmd = (["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+           + (kb_config.headless_model_args() if kb_config is not None else []))
     try:
         r = subprocess.run(
             cmd, input=prompt, capture_output=True,
@@ -1296,6 +1297,7 @@ def build_pre_extracted_block(topk_learnings: list, topk_transcripts: list, vaul
     if topk_transcripts:
         parts.append("## Excerpts from previous sessions (top-K relevant turns)")
         parts.append("Design/intent insights from the user captured in these conversations. Pre-curated — no need to open `.jsonl` via Read.")
+        parts.append("Ablation evidence too: a diagnosis the assistant reached ON ITS OWN in these excerpts (the user never stated it) is proven regenerable — do NOT save it as a learning.")
         parts.append("")
         for item in topk_transcripts:
             text = (item.get("text") or item.get("preview", "")).strip()[:1200]
@@ -1451,6 +1453,8 @@ def format_session_hints_block(hints: list[dict]) -> str:
         "Each entry shows where to RESUME reading. Use the Read tool with `offset` and `limit`",
         "to fetch only the new lines. Distill design intent, instructions, or decisions from the",
         "user that don't appear in the diff — those are the strongest learning candidates.",
+        "The transcript cuts both ways: a diagnosis the assistant reached ON ITS OWN there",
+        "(the user never stated it) is proven regenerable — do NOT save it as a learning.",
         "",
     ]
     for h in hints:
@@ -1485,7 +1489,9 @@ GATE 2 — NON-OBVIOUS: can a strong model + the visible code/diff regenerate it
 "where else could this come from?":
 - Nowhere but a human decision/fact — a magic constant's meaning (`202`=RETURN_ORDER),
   a rule confirmed with a person/PR ("confirmed with the tax team…"; "specific to
-  this carrier's API — PR #1084"), a deliberate trade-off + its rationale → SAVE (highest value).
+  this carrier's API — PR #1084"), a deliberate trade-off + rationale that FUTURE code
+  must respect (a standing rule — NOT the one-off choice made to fix this bug, which
+  dies with the ticket) → SAVE (highest value).
 - From the code but cross-file / hidden — existence + contract of a project util/hook
   (a Tuple-to-POJO mapper util, a canonical post-emission hook method), a naming
   convention (an `*ActiveOnly` DAO suffix), a stack-specific silent-fail gotcha (Jackson
@@ -1493,6 +1499,13 @@ GATE 2 — NON-OBVIOUS: can a strong model + the visible code/diff regenerate it
 - Only from the model's general knowledge — a framework how-to it already emits
   (Chart.js dual axis, CSS `min-width:0`, "extract a value object"), a generic best
   practice → DO NOT SAVE (noise; it dilutes retrieval).
+- PROVEN REGENERABLE by the session transcript — when transcripts are provided,
+  treat them as ablation evidence: a diagnosis/root-cause/fact the assistant
+  DERIVED ON ITS OWN in-session (the user never stated it) is demonstrably
+  regenerable — a future model with the same repo re-derives it the same way →
+  DO NOT SAVE. The reverse is the strongest gold: what the USER supplied or
+  corrected ("no, it works like X", a domain fact, a business constraint) is
+  knowledge the model provably lacked.
 - EXCEPTION: a generic technique the team deliberately standardizes AGAINST the
   model's default (a house convention enforced in review) → a SHORT note capturing
   the DECISION, not the tutorial.
@@ -1510,11 +1523,21 @@ SKIP rather than create the file.
   masks X, looks up Y, then throws Z"). That is a WALKTHROUGH of code a future engineer
   reconstructs by opening that file — regenerable-by-reading even when a cold model can't
   guess it, so it is NOT the "from the code but cross-file / hidden" half of GATE 2. Keep
-  instead only what reading the code does NOT give: the misleading symptom→root-cause a bug
-  revealed ("`ERRO_RASTREIO_TRADUCAO` does NOT mean a missing map entry — the mask regex
-  left a char out, a value leaked into the template, the exact lookup failed"), the fix
-  DECISION + rationale ("widen the mask char class, not the map — the map is closed and
-  names are infinite; additive/superset-safe"), a magic constant's meaning, a PR-confirmed rule.
+  instead only what reading the code does NOT give: a misleading symptom→root-cause a bug
+  revealed, ONLY when a model shown the symptom TOGETHER WITH the code it points at would
+  STILL miss the cause — cross-system, data-dependent or environment-specific traps
+  ("`ERRO_RASTREIO_TRADUCAO` does NOT mean a missing map entry — the mask regex left a
+  char out, a specific VALUE leaked into the template, the exact lookup failed"; you need
+  the failing datum, not just the code, to see it). A mapping a competent model re-derives
+  live from the error message + the code in front of it is regenerable-in-context — do
+  NOT save it, however misleading the symptom felt during debugging. Keep also: a decision
+  that BINDS FUTURE WORK — a standing convention or contract plus its rationale ("all
+  post-emission side effects go through the canonical hook, never inline in the caller —
+  agreed in review") — a magic constant's meaning, a PR-confirmed rule. The one-off choice
+  made to fix THIS bug + its rationale is ticket history, not a decision: it is visible in
+  the landed code and dies with the ticket — do NOT save it, however well-reasoned. Do not
+  restate this test's example phrasings in a note to justify saving it; a note is judged
+  by what it carries, not by the vocabulary it borrows.
 - DO keep the EXISTENCE + contract/role of a cross-file element — "`realizaOperacoesAposEmissao`
   is THE single hook for post-emission work; called from the MB and the REST; don't spread it"
   — a where/rule you only learn by exploring the codebase, NOT a step-by-step of the method's
@@ -1625,8 +1648,7 @@ pr:
      - ticket: `{vault}/{folder}/Learnings/<name>.md`
      - project: `{vault}/{workspace}/{repo.name}/Learnings/<name>.md`
      - workspace: `{vault}/{workspace}/Learnings/<name>.md`
-   Default conservative: ticket. NEVER re-create a learning listed under the ticket
-   `_index.md`'s `## Verify-dropped` section — it was judged regenerable and removed; re-adding it just loops.
+   Default conservative: ticket.
 
 {WORTH_SAVING_TEST}
 
@@ -1698,7 +1720,7 @@ Task:
    - REFUTES — correct the file, add `## Correction history` line.
    - ADJUSTS — edit to incorporate nuance.
    - ADDS — a pattern NOT already recorded that clears the worth-saving test (below);
-     create a new learning file (default scope: ticket). **One insight = one file.** Never re-create a learning listed under the `_index.md`'s `## Verify-dropped` section (judged regenerable + removed). Before adding, check THIS ticket's own learnings
+     create a new learning file (default scope: ticket). **One insight = one file.** Before adding, check THIS ticket's own learnings
      you read in step 1: if the landed diff merely restates an existing learning (even
      under a different name or wording), CONFIRM or ADJUST that file — never write a
      near-duplicate sibling. Prefer ADJUSTS on the existing file over a new near-dup.
