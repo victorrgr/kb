@@ -87,7 +87,8 @@ def claude_run(prompt: str, max_turns: int, dry_run: bool):
     if dry_run:
         print(f"  [DRY] would invoke claude --print (--max-turns={max_turns}, prompt={len(prompt)} chars, ~{estimate_tokens(prompt)} tok)")
         return 0, "", ""
-    cmd = ["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+    cmd = (["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+           + (kb_config.headless_model_args() if kb_config is not None else []))
     try:
         r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=1800)

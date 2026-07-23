@@ -107,6 +107,23 @@ def load_config() -> dict:
         return {}
 
 
+def headless_model_args() -> list:
+    """Extra CLI args pinning the model for headless `claude` calls (sync, verify,
+    consolidate). Config keys: `headless_model` (alias or full model name) and
+    `headless_effort` (low|medium|high|xhigh|max). Unset -> [] and the host CLI's
+    interactive default applies — pin them so changing that default never silently
+    changes the model that writes and judges the vault."""
+    cfg = load_config()
+    args: list = []
+    model = cfg.get("headless_model")
+    if isinstance(model, str) and model.strip():
+        args += ["--model", model.strip()]
+    effort = cfg.get("headless_effort")
+    if isinstance(effort, str) and effort.strip():
+        args += ["--effort", effort.strip()]
+    return args
+
+
 def resolve_vault(strict: bool = False):
     """Resolve the vault root. Returns a Path, or None when strict is False.
 
