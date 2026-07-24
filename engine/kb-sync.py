@@ -81,6 +81,12 @@ def _load_sibling(name: str):
 kb_verify = _load_sibling("kb_verify")
 kb_dedup = _load_sibling("kb_dedup")
 
+# The worth-saving gate is MANDATORY — capturing without it writes ungated notes
+# into the vault (the sensitive point). Absent/broken -> loud failure, not degrade.
+kb_gate = _load_sibling("kb_gate")
+if kb_gate is None:
+    raise RuntimeError("kb_gate.py missing or broken — the worth-saving gate is mandatory for capture/finalize")
+
 
 # Shared engine config resolver (kb_config). Sibling in the flat layout (repo
 # engine/ and deployed <kb home>/engine/); the pre-0.11 deploy had it under
@@ -1246,7 +1252,8 @@ def claude_run(prompt: str, max_turns: int, dry_run: bool):
     if dry_run:
         print(f"  [DRY] would invoke claude --print (--max-turns={max_turns}, prompt={len(prompt)} chars)")
         return 0, "", ""
-    cmd = ["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+    cmd = (["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+           + (kb_config.headless_model_args() if kb_config is not None else []))
     try:
         r = subprocess.run(
             cmd, input=prompt, capture_output=True,
@@ -1296,6 +1303,7 @@ def build_pre_extracted_block(topk_learnings: list, topk_transcripts: list, vaul
     if topk_transcripts:
         parts.append("## Excerpts from previous sessions (top-K relevant turns)")
         parts.append("Design/intent insights from the user captured in these conversations. Pre-curated — no need to open `.jsonl` via Read.")
+        parts.append("Ablation evidence too: a diagnosis the assistant reached ON ITS OWN in these excerpts (the user never stated it) is proven regenerable — do NOT save it as a learning.")
         parts.append("")
         for item in topk_transcripts:
             text = (item.get("text") or item.get("preview", "")).strip()[:1200]
@@ -1451,6 +1459,8 @@ def format_session_hints_block(hints: list[dict]) -> str:
         "Each entry shows where to RESUME reading. Use the Read tool with `offset` and `limit`",
         "to fetch only the new lines. Distill design intent, instructions, or decisions from the",
         "user that don't appear in the diff — those are the strongest learning candidates.",
+        "The transcript cuts both ways: a diagnosis the assistant reached ON ITS OWN there",
+        "(the user never stated it) is proven regenerable — do NOT save it as a learning.",
         "",
     ]
     for h in hints:
@@ -1462,58 +1472,35 @@ def format_session_hints_block(hints: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-# Shared gold bar for ADDS, injected into BOTH capture_prompt and finalize_prompt
-# (and referenced by kb-consolidate) so no producer can silently bypass it. Two
+# Shared gold bar for ADDS, injected into BOTH capture_prompt and finalize_prompt.
+# The text lives in kb_gate.py (single source, also injected by kb-consolidate)
+# so no producer can silently bypass or paraphrase-drift it. Two
 # co-required gates: TRANSFER (helps a future, different ticket) and NON-OBVIOUS
 # (not regenerable from the model's training + the visible code). The verify pass
 # (verify_learning) is the empirical backstop when this self-judgment is wrong.
-WORTH_SAVING_TEST = """**Worth-saving test — a learning must pass BOTH gates, or SKIP (when in doubt, SKIP):**
-
-GATE 1 — TRANSFER: does it help a FUTURE, DIFFERENT ticket? Git already records what
-THIS branch changed; the KB earns its place only if an unrelated future task would want
-it. A learning is knowledge, not a diary entry.
-- Strip-the-ticket test: mentally delete every "in this ticket / I changed / we fixed".
-  Does a standalone rule, constraint, invariant, gotcha, or symptom→root-cause mapping
-  survive? KEEP. Does it collapse to "someone fixed bug X"? → diary entry, SKIP.
-- Future-grep test: what query retrieves this? If the only one is "what did ticket <id>
-  do", it is a diary entry → SKIP. If it is a real problem a future task hits
-  ("integrate returns without duplicating"), it passes.
-- A note that only narrates the diff (lists which methods/fields/annotations changed) is
-  a changelog → SKIP, even when the change itself was non-obvious.
-
-GATE 2 — NON-OBVIOUS: can a strong model + the visible code/diff regenerate it? Ask
-"where else could this come from?":
-- Nowhere but a human decision/fact — a magic constant's meaning (`202`=RETURN_ORDER),
-  a rule confirmed with a person/PR ("confirmed with the tax team…"; "specific to
-  this carrier's API — PR #1084"), a deliberate trade-off + its rationale → SAVE (highest value).
-- From the code but cross-file / hidden — existence + contract of a project util/hook
-  (a Tuple-to-POJO mapper util, a canonical post-emission hook method), a naming
-  convention (an `*ActiveOnly` DAO suffix), a stack-specific silent-fail gotcha (Jackson
-  reads `active` not `isActive`) → SAVE.
-- Only from the model's general knowledge — a framework how-to it already emits
-  (Chart.js dual axis, CSS `min-width:0`, "extract a value object"), a generic best
-  practice → DO NOT SAVE (noise; it dilutes retrieval).
-- EXCEPTION: a generic technique the team deliberately standardizes AGAINST the
-  model's default (a house convention enforced in review) → a SHORT note capturing
-  the DECISION, not the tutorial.
-
-**Title = the claim, not the event.** The slug/title must state the LESSON
-(`upsert-por-codigo-integracao-nunca-pk-oracle`), never describe the event
-(`getbyid-pk-com-fk-duplica`). If you cannot phrase the title as a reusable rule, the
-content is almost certainly a diary entry → SKIP.
-
-**Write the delta, not a tutorial.** Lead with the surprising part — the fact/gotcha/
-decision the model wouldn't already say. Strip what a competent dev already knows (what
-the framework is, standard API usage). If nothing non-regenerable survives the strip,
-SKIP rather than create the file."""
+WORTH_SAVING_TEST = kb_gate.WORTH_SAVING_TEST
 
 
-def capture_prompt(cfg, workspace, repo, branch, tipo, slug, folder_rel, default, commits, stat, diff, hints, pre_extracted: str = ""):
+def capture_prompt(cfg, workspace, repo, branch, tipo, slug, folder_rel, default, commits, stat, diff, hints, pre_extracted: str = "", merged: bool = False):
     vault = cfg["vault"]
     hints_block = "" if pre_extracted else format_session_hints_block(hints)
     folder = f"{workspace}/{repo.name}/{folder_rel}"
     type_line = f"type: {tipo}\n" if tipo else ""
     pre_block = f"\n{pre_extracted}\n" if pre_extracted else ""
+    # Backfill = the branch already merged before any ticket existed. Finalize (which has
+    # the authoritative landed diff) runs in the SAME pass and authors the knowledge; if
+    # capture also authored a learning here they'd be same-run twins. So a backfill capture
+    # only seeds the _index skeleton and defers ALL learnings to finalize (single author).
+    merged_banner = (
+        "\n**ALREADY-MERGED (backfill) MODE — skeleton only.** This branch already landed in "
+        "production; the finalize pass (which has the authoritative landed diff) is the SOLE author "
+        "of knowledge for this ticket. In THIS pass do steps 1, 2 and 5 ONLY: create/seed "
+        f"`{vault}/{folder}/_index.md` (frontmatter + apparent_problem from the commits/diff). Do NOT "
+        "create, edit, audit, or propose ANY `Learnings/*.md` — SKIP steps 3-4 entirely; emit no "
+        "ADDS/CONFIRMS/ADJUSTS/REFUTES. Your KB-COUNTS line MUST be `confirms=0 refutes=0 adjusts=0 "
+        "adds=0`. A learning written here would duplicate what finalize is about to author (a "
+        "same-run twin).\n"
+    ) if merged else ""
     if pre_extracted:
         step3_text = (
             "3. **Audit mode (pre-fetched):** project- and workspace-scope learnings are in the "
@@ -1540,7 +1527,7 @@ Workspace folder: `{workspace}/`
 Project folder: `{workspace}/{repo.name}/`
 Branch: `{branch}` (the branch name is the KB match key; type={tipo or '—'}, slug={slug})
 Default branch: {default}
-
+{merged_banner}
 Recent commits by user on this branch:
 ```
 {chr(10).join(commits[:50])}
@@ -1558,7 +1545,9 @@ Full diff (may be truncated):
 {hints_block}{pre_block}
 Task:
 1. Check if the KB folder `{vault}/{folder}/` already exists (exact path — derives from the branch, not a numeric id). Use Glob or Bash `ls`.
-2. If missing: create `{vault}/{folder}/Learnings/` and `{vault}/{folder}/_index.md` with this frontmatter (English schema):
+2. If missing: create `{vault}/{folder}/_index.md` with this frontmatter (English schema).
+   Do NOT pre-create `{vault}/{folder}/Learnings/` — the folder is born with the first
+   learning you write into it (a no-learning ticket keeps only its `_index.md` router):
 ```yaml
 ---
 project: {repo.name}
@@ -1597,8 +1586,7 @@ pr:
      - ticket: `{vault}/{folder}/Learnings/<name>.md`
      - project: `{vault}/{workspace}/{repo.name}/Learnings/<name>.md`
      - workspace: `{vault}/{workspace}/Learnings/<name>.md`
-   Default conservative: ticket. NEVER re-create a learning listed under the ticket
-   `_index.md`'s `## Verify-dropped` section — it was judged regenerable and removed; re-adding it just loops.
+   Default conservative: ticket.
 
 {WORTH_SAVING_TEST}
 
@@ -1670,7 +1658,7 @@ Task:
    - REFUTES — correct the file, add `## Correction history` line.
    - ADJUSTS — edit to incorporate nuance.
    - ADDS — a pattern NOT already recorded that clears the worth-saving test (below);
-     create a new learning file (default scope: ticket). **One insight = one file.** Never re-create a learning listed under the `_index.md`'s `## Verify-dropped` section (judged regenerable + removed). Before adding, check THIS ticket's own learnings
+     create a new learning file (default scope: ticket). **One insight = one file.** Before adding, check THIS ticket's own learnings
      you read in step 1: if the landed diff merely restates an existing learning (even
      under a different name or wording), CONFIRM or ADJUST that file — never write a
      near-duplicate sibling. Prefer ADJUSTS on the existing file over a new near-dup.
@@ -2302,7 +2290,7 @@ def main():
                 pre_extracted = build_pre_extracted_block(topk_l, topk_t, Path(cfg["vault"])) if (topk_l or topk_t) else ""
                 if pre_extracted:
                     print(f"    [embed] injected: {len(topk_l)} learnings + {len(topk_t)} transcript turns")
-                prompt = capture_prompt(cfg, ws["name"], repo, branch, tipo, slug, folder_rel, base, commits, stat, diff, hints, pre_extracted=pre_extracted)
+                prompt = capture_prompt(cfg, ws["name"], repo, branch, tipo, slug, folder_rel, base, commits, stat, diff, hints, pre_extracted=pre_extracted, merged=backfill)
                 rc, out, err = claude_run(prompt, max_turns, args.dry_run)
                 captures += 1
                 bumped = rc == 0 and not args.dry_run

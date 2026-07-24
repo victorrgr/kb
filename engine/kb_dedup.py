@@ -177,9 +177,11 @@ KEEPER note — path `<<KPATH>>`:
 OTHER note — path `<<DPATH>>`:
 <<DBODY>>
 
-Do they state the SAME core insight (a twin / near-duplicate), or are they DISTINCT (same area, different fact)?
-- If DISTINCT or you are unsure -> output exactly: DECISION: KEEP_BOTH
-- If SAME core insight -> output the MERGED note for the KEEPER, folding in EVERY unique fact, nuance, code symbol, gotcha and wikilink from BOTH (lossless — do not drop anything the OTHER had). Keep the keeper's frontmatter (merge tags). Write the prose in the same language as the notes.
+Do they teach the SAME core rule/lesson (a twin / near-duplicate), or DIFFERENT actionable facts?
+- SAME core rule -> MERGE, even if each side carries a unique detail. A unique example, symbol, constant, config key or gotcha on ONE side does NOT make them distinct — it is exactly what the merge must FOLD IN. Two notes stating the same rule where each adds one detail are twins -> MERGE and keep both details.
+- DIFFERENT actionable facts (same topic area, but each states a rule the other does not) -> output exactly: DECISION: KEEP_BOTH
+- Unsure -> DECISION: KEEP_BOTH (conservative).
+- On MERGE, output the MERGED note for the KEEPER, folding in EVERY unique fact, nuance, code symbol, constant, gotcha and wikilink from BOTH (lossless — drop nothing the OTHER had). Keep the keeper's frontmatter (merge tags). Write the prose in the same language as the notes.
 
 Output format EXACTLY:
 DECISION: MERGE

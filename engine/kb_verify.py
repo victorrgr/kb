@@ -6,17 +6,31 @@ gates). But the producer writes the note with the diff and the solution in front
 it — curse of knowledge — so it cannot reliably tell whether a FUTURE model lacking
 that context would already know the thing. This module settles it empirically:
 
-  derive the question the note answers  ->  answer it COLD (no note, no diff)  ->
-  judge whether the cold answer already states the note's specific claim.
+  TRIAGE (1 call, note only): cut walkthrough/event-bound content, which is judged
+  from the note's own text — no evidence needed. Only when the verdict hinges on
+  "does a model already know this from training?" does the expensive path run:
+  the triage emits a probe  ->  a COLD model answers it (no note, no repo)  ->
+  a judge decides with that answer as evidence. 1 call for most notes, 3 when
+  training evidence is required.
 
 If the cold answer already nails it, the note is regenerable from the model's training
 and general reasoning -> it is noise that dilutes retrieval -> DROP. If the cold answer
 misses/contradicts it, the note carries something the model can't produce on its own ->
 GOLD -> KEEP. If the cold answer reproduces only the GENERIC part while the note also
 holds a local/domain fact -> TRIM to that delta (cut the regenerable tutorial, keep the
-fact). (A note derivable from the *code* but not from training is kept: the cold
-baseline has no repo access, so it cannot reproduce code-hidden facts — exactly the
-"from the code but cross-file / hidden -> SAVE" half of GATE 2.)
+fact). (GATE 2 nuance, revised 2026-07-02: a cross-file/hidden FACT — the existence and
+contract of a util/hook/convention — is still KEPT (the cold baseline has no repo, so it
+cannot reproduce it). But a step-by-step WALKTHROUGH of how one method works internally is
+NOT: a future engineer reconstructs it by reading that method, so it is a tutorial of the
+source, not knowledge. The judge cuts such walkthroughs directly from the note text —
+existence/contract = keep, internal walkthrough = cut. Revised 2026-07-22: third cut
+class EVENT-BOUND — passages narrating THIS ticket's event (pre-fix code, what the fix
+changed, the one-off fix choice + its rationale) are diary, not knowledge; only decisions
+that bind FUTURE work are gold. Same revision removed the worked "gold" example the judge
+shared with WORTH_SAVING_TEST: capture had learned to costume borderline notes in the
+exemplar's phrasing ("superset-safe") and the judge then pattern-matched its own example
+as gold — the judge now gets abstract categories only. KEEP verdicts are logged with the
+judge's reason so false-KEEPs are auditable.)
 
 Producer-agnostic: runs on whatever learning files a capture/finalize call wrote or
 modified (covers BOTH; never touches human edits made between syncs), and also as a
@@ -31,9 +45,10 @@ Safety — the vault is the sensitive point ("a bad write poisons future retriev
     (the "10 plausible bugs" failure mode observed in testing).
   * NO-LEAK probe. The derived probe is a forward task that must not reveal the note's
     own conclusion, else the baseline trivially "regenerates" it.
-  * AUDITABLE + no re-add loop. A drop appends a `## Verify-dropped` trace to the ticket
-    `_index.md` (same shape as `## Consolidation history`); capture/finalize read it and
-    must not re-propose the dropped note. The file is removed but the reason survives.
+  * DROP deletes outright (validation-phase decision, 2026-07-23): no vault marker.
+    The sync log records verdict + reason and the vault is git-versioned — that is
+    the audit trail. Keeping junk out on future runs is the producer gate's job
+    (the worth-saving test), not a `## Verify-dropped` ledger's.
 """
 from __future__ import annotations
 
@@ -41,8 +56,15 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import kb_config as _kb_config
+except Exception:  # noqa: BLE001 - config is optional; without it the CLI default model applies
+    _kb_config = None
 
 
 DEFAULT_MAX_TURNS = 8        # each verify sub-call is a single focused question
@@ -51,10 +73,11 @@ DEFAULT_VERIFY_CAP = 40      # learnings verified per run (batch sweep); rest de
 
 # --- headless claude (local, so verify is decoupled from kb-sync, like consolidate) ---
 
-def claude_run(prompt: str, max_turns: int = DEFAULT_MAX_TURNS, timeout: int = 300):
+def claude_run(prompt: str, max_turns: int = DEFAULT_MAX_TURNS, timeout: int = 420):
     """Returns (rc, stdout, stderr). rc != 0 on any failure — callers treat failure as
     KEEP (never delete on a broken call)."""
-    cmd = ["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+    cmd = (["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+           + (_kb_config.headless_model_args() if _kb_config is not None else []))
     try:
         r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout)
@@ -70,69 +93,67 @@ def is_learning(rel: str) -> bool:
     return "/Learnings/" in rel and rel.endswith(".md") and not rel.endswith("/_index.md")
 
 
-def learning_claim(text: str) -> str:
-    """The note's core assertion to hand the judge: frontmatter description + the title
-    line + first body paragraph. Enough to define 'the specific claim' without dumping
-    the whole tutorial."""
-    desc = ""
-    m = re.search(r"(?m)^description:\s*(.+)$", text)
-    if m:
-        desc = m.group(1).strip().strip('"').strip("'")
-    body = text.split("\n---", 1)[-1] if text.startswith("---") else text
-    title = ""
-    paras: list[str] = []
-    buf: list[str] = []
-    for line in body.splitlines():
-        if line.startswith("# ") and not title:
-            title = line[2:].strip()
-            continue
-        if line.strip().startswith("## "):
-            break  # first section heading — first paragraph block captured above it
-        if line.strip():
-            buf.append(line.strip())
-        elif buf:
-            paras.append(" ".join(buf))
-            buf = []
-            if paras:
-                break
-    if buf and not paras:
-        paras.append(" ".join(buf))
-    first_para = paras[0] if paras else ""
-    parts = [p for p in (desc, title, first_para) if p]
-    return "\n".join(parts)[:1200]
-
-
 def _project_of(rel: str) -> str:
     parts = rel.replace("\\", "/").split("/")
     return parts[1] if len(parts) > 1 else (parts[0] if parts else "this project")
 
 
-def _ticket_index(vault: Path, learning_rel: str) -> Path | None:
-    """The `_index.md` governing a learning: the nearest ancestor that has one. For
-    `<ws>/<proj>/<...>/Learnings/x.md` it's `<...>/_index.md`; project/workspace-scope
-    learnings have no ticket index (returns None)."""
-    p = (vault / learning_rel).parent  # .../Learnings
-    p = p.parent                       # ticket (or project/workspace) folder
-    for _ in range(3):
-        idx = p / "_index.md"
-        if idx.is_file():
-            return idx
-        p = p.parent
-    return None
+# --- the ablation prompts (placeholders, not f-strings, so braces never collide) -----
+# Two-stage since 2026-07-22: TRIAGE judges (b)/(c) straight from the note text —
+# those cuts are about the note's own nature, no evidence needed. Only when the
+# verdict hinges on (a) TRAINING-regenerable content does the probe -> cold
+# baseline -> evidence judge path run. The category/rule text is SHARED between
+# the two stages (single source, no drift); each stage fills <<TRAINING_RULE>>
+# with what it may do about (a).
 
+_CATEGORIES = """Three kinds of content are CUT; one kind is GOLD and must be kept.
 
-# --- the three ablation sub-calls (prompts kept simple; placeholders, not f-strings,
-#     so the JSON example braces below never collide with str.format) ----------------
+CUT:
+  (a) TRAINING — a strong model already produces it from training alone (a framework how-to, a best practice, obvious reasoning).<<TRAINING_RULE>>
+  (b) CODE-WALKTHROUGH — a passage that narrates, step by step, how ONE named method/class in this codebase works internally ("it normalizes, then masks X, looks up Y, then throws Z"). A future engineer reconstructs this by opening that file, so storing it is a tutorial of the source. Judge this DIRECTLY from the note: sequential "the method does A then B then C" describing one unit's mechanism = walkthrough.
+  (c) EVENT-BOUND — a passage that narrates THIS ticket's own event: what the old code looked like before the fix, what the fix changed, or the one-off choice made while fixing it and that choice's rationale. History of code that no longer exists is a diary line, not knowledge. Judge this DIRECTLY from the note: markers like "the old code did…", "the cause here was…", "the fix decision was…" tied to one bug. Exception: a decision that BINDS FUTURE WORK — a standing convention, contract, or constraint that code written after this ticket must follow — is gold, not (c).
 
-_DERIVE = """You are preparing a knowledge-retrieval test. Below is a note captured while working on project "<<PROJECT>>".
+GOLD (keep — regenerable from NEITHER training NOR reading the code, and useful beyond this ticket's own story):
+  - a symptom→root-cause mapping, ONLY when a competent model shown the symptom TOGETHER WITH the code it points at would STILL miss the cause — cross-system, data-dependent, or environment-specific traps ("error X does NOT mean the obvious cause Y; it's Z, and nothing in the code in front of you says so"). If a model given the error message plus the query/method it names would diagnose it live, the mapping is regenerable-in-context → cut, not gold;
+  - a decision / rationale that constrains FUTURE work — a standing convention or contract the team committed to; the choice made to fix this one bug is (c), not gold;
+  - a magic constant or enum meaning, a local config/contract value, exact symbol names, [[wikilinks]];
+  - the EXISTENCE + contract/role of a cross-file element ("X is THE single hook for Y; called from A and B; don't spread it") — a where/rule learned by exploring, NOT the method's internal steps."""
 
-NOTE:
-<<CLAIM>>
+_RULES = """- Future-query test: phrase the search a future engineer would type when this note should surface. If every honest phrasing must reference this same ticket/fix/event ("what did the fix for X change"), the note is a diary — classify its event-bound parts as (c).
+- Conservative: if unsure between two, pick the SAFER one (KEEP over TRIM over DROP). Only DROP/TRIM when clear-cut.
+- A cross-file contract / existence statement is NOT a walkthrough — never trim it. Trim as a walkthrough only when the passage narrates the INTERNAL steps of a single unit.
+- "confidence": "high" only when clear-cut; otherwise "low" (the caller then KEEPs).
+- Write REASON in the note's own natural language — it lands in the vault trace, and the vault's content language is the user's, not this prompt's.
+- For TRIM, the rewrite MUST preserve EVERY project/domain-specific fact, constant, enum, contract, local constraint, config value, code symbol and [[wikilink]] that belongs to the kept gold — cut only the (a)/(b)/(c) parts; a local detail that exists ONLY inside a cut passage may leave with it. You MAY keep a single sentence of mechanism if the lesson is unintelligible without it, but never the full walkthrough. Keep the `---` frontmatter (you may tighten its description). Write in the note's language."""
 
-Write ONE concrete forward task or question a future engineer on this project could face, for which this note would be the helpful answer. Rules:
-- Phrase it as the SITUATION/GOAL, never reveal the note's conclusion, fix, rule, or specific values (no leaking the answer).
-- It must be answerable by someone who has NOT seen this note.
-- One or two sentences. Output ONLY the task, nothing else."""
+_TRIAGE_TMPL = """You judge a stored knowledge note from project "<<PROJECT>>". Stage 1: you see ONLY the note — there is NO baseline evidence yet.
+
+The full NOTE under judgement:
+<<NOTE>>
+
+<<CATEGORIES>>
+
+Classify the NOTE, strictly:
+- NEEDS-BASELINE — the verdict depends on whether some content is (a); a cold model must be tested first.
+- DROP — everything is (b)/(c); no gold survives.
+- TRIM — cut the (b)/(c) parts, keep the gold.
+- KEEP — all-gold, nothing to cut, and no (a) suspicion.
+
+Rules:
+<<RULES>>
+
+Output format EXACTLY:
+VERDICT: KEEP | TRIM | DROP | NEEDS-BASELINE
+CONFIDENCE: high | low
+REASON: <one sentence>
+
+(only when VERDICT is NEEDS-BASELINE, then also — ONE line, phrased as the situation/goal, answerable by someone who has NOT seen this note, never revealing the note's conclusion, fix, rule, or specific values:)
+PROBE: <one concrete forward task or question a future engineer on this project could face, for which this note would be the helpful answer>
+
+(only when VERDICT is TRIM, then also:)
+---TRIMMED---
+<full rewritten note: --- frontmatter --- block + trimmed body>
+---END---"""
 
 _BASELINE = """You are a senior engineer working on project "<<PROJECT>>". Answer this concretely and briefly from your general engineering knowledge and reasoning. Do NOT open or search any files.
 
@@ -140,7 +161,7 @@ TASK: <<PROBE>>
 
 Give your best concrete answer: the decision you'd make and the key facts/gotchas you'd apply. A few bullets, primary points only."""
 
-_JUDGE = """You decide what to do with a stored knowledge note, using proof of what a model already knows without it.
+_JUDGE_TMPL = """You decide what to do with a stored knowledge note, using proof of what a model already knows without it.
 
 A baseline model with NO access to the note or the codebase was asked:
 <<PROBE>>
@@ -151,15 +172,15 @@ Its ANSWER (this is the evidence of what is regenerable from training):
 The full NOTE under judgement:
 <<NOTE>>
 
-Classify the NOTE against the baseline, strictly:
-- DROP — the baseline already states ALL of the note's substance (clearly, as primary points); nothing project/domain-specific survives. The note is redundant noise.
-- TRIM — the baseline reproduces the GENERAL/common part (a framework how-to, a best practice, the obvious reasoning), but the note ALSO carries specific things the baseline could NOT know (a project/domain fact, a magic constant or enum, a local constraint, a concrete config/contract, exact symbol names). Keep ONLY those; cut the regenerable tutorial.
-- KEEP — the note's CORE is something the baseline missed (gold as-is), OR it is already all-delta with nothing generic to cut.
+<<CATEGORIES>>
+
+Classify the NOTE, strictly:
+- DROP — everything is cuttable, (a)/(b)/(c); no gold survives. Redundant noise.
+- TRIM — cut the (a)/(b)/(c) parts, keep the gold. A note that mixes a walkthrough, a generic how-to, or ticket history with a real lesson is TRIM.
+- KEEP — already all-gold, nothing to cut.
 
 Rules:
-- Conservative: if unsure between two, pick the SAFER one (KEEP over TRIM over DROP). Only DROP/TRIM when clear-cut.
-- "confidence": "high" only when clear-cut; otherwise "low" (the caller then KEEPs).
-- For TRIM, the rewrite MUST preserve EVERY project/domain-specific fact, constant, enum, contract, local constraint, config value, code symbol and [[wikilink]] — lose nothing local; cut only what the baseline clearly reproduced. Keep the `---` frontmatter (you may tighten its description). Write in the note's language.
+<<RULES>>
 
 Output format EXACTLY:
 VERDICT: KEEP | TRIM | DROP
@@ -172,6 +193,20 @@ REASON: <one sentence>
 ---END---"""
 
 
+def _compose(tmpl: str, training_rule: str) -> str:
+    return (tmpl.replace("<<CATEGORIES>>", _CATEGORIES)
+                .replace("<<RULES>>", _RULES)
+                .replace("<<TRAINING_RULE>>", training_rule))
+
+
+_TRIAGE = _compose(_TRIAGE_TMPL, (
+    " In THIS stage you have NO evidence for (a) — never cut it on your own; if (a) "
+    "content could change the verdict, answer NEEDS-BASELINE."))
+_JUDGE = _compose(_JUDGE_TMPL, (
+    " Evidence: it appears in the BASELINE answer above — cut as (a) only what the "
+    "baseline actually states."))
+
+
 def _fill(tmpl: str, **kw) -> str:
     out = tmpl
     for k, v in kw.items():
@@ -180,9 +215,10 @@ def _fill(tmpl: str, **kw) -> str:
 
 
 def _parse_verdict(stdout: str) -> dict | None:
-    """Parse the judge's KEEP/TRIM/DROP verdict (+ rewritten body for TRIM). None if
-    unparseable -> caller treats as KEEP (conservative)."""
-    vm = re.search(r"(?mi)^\s*VERDICT:\s*(KEEP|TRIM|DROP)\b", stdout)
+    """Parse a stage's verdict: KEEP/TRIM/DROP (+ rewritten body for TRIM), or
+    NEEDS-BASELINE (+ probe) from the triage stage. None if unparseable -> caller
+    treats as KEEP (conservative)."""
+    vm = re.search(r"(?mi)^\s*VERDICT:\s*(KEEP|TRIM|DROP|NEEDS-BASELINE)\b", stdout)
     if not vm:
         return None
     verdict = vm.group(1).upper()
@@ -190,7 +226,12 @@ def _parse_verdict(stdout: str) -> dict | None:
     rm = re.search(r"(?mi)^\s*REASON:\s*(.+)$", stdout)
     out = {"verdict": verdict,
            "confidence": (cm.group(1).lower() if cm else "low"),
-           "reason": (rm.group(1).strip()[:300] if rm else "")}
+           "reason": (rm.group(1).strip()[:500] if rm else "")}
+    if verdict == "NEEDS-BASELINE":
+        pm = re.search(r"(?mi)^\s*PROBE:\s*(.+)$", stdout)
+        if not pm or not pm.group(1).strip():
+            return None  # escalation without a probe is unusable -> conservative KEEP
+        out["probe"] = pm.group(1).strip()
     if verdict == "TRIM":
         tm = re.search(r"---TRIMMED---\s*\n(.*?)\n---END---", stdout, re.S)
         if not tm or not tm.group(1).strip():
@@ -200,76 +241,67 @@ def _parse_verdict(stdout: str) -> dict | None:
 
 
 def verify_learning(vault: Path, learning_rel: str, max_turns: int = DEFAULT_MAX_TURNS) -> dict:
-    """Run the ablation on one learning. Returns a verdict dict:
-        {rel, decision: 'keep'|'drop'|'error', regenerable, confidence, reason, probe}
-    DROP only when the judge says regenerable AND confidence=='high'. Every other
-    outcome (keep, any error, low confidence, unparseable) is 'keep' — conservative."""
+    """Two-stage judgement on one learning. Returns a verdict dict:
+        {rel, decision: 'keep'|'trim'|'drop'|'error', stage: 'triage'|'ablation',
+         confidence, reason, probe}
+    `stage` says how far it went: 'triage' = decided from the note text alone (1 call);
+    'ablation' = triage escalated and the probe->baseline->judge path decided (3 calls).
+    Act (DROP/TRIM) only on a clear high-confidence verdict. Every other outcome
+    (keep, any error, low confidence, unparseable) is 'keep' — conservative."""
     path = vault / learning_rel
-    base = {"rel": learning_rel, "decision": "keep", "regenerable": False,
+    base = {"rel": learning_rel, "decision": "keep", "stage": "triage",
             "confidence": "", "reason": "", "probe": ""}
     try:
         text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError as e:
         return {**base, "decision": "error", "reason": f"unreadable: {e}"}
-    claim = learning_claim(text)
-    if not claim.strip():
-        return {**base, "reason": "no extractable claim — kept (conservative)"}
+    if not text.strip():
+        return {**base, "reason": "empty note — kept (conservative)"}
     project = _project_of(learning_rel)
 
-    rc, probe, err = claude_run(_fill(_DERIVE, PROJECT=project, CLAIM=claim), max_turns)
-    probe = probe.strip()
-    if rc != 0 or not probe:
-        return {**base, "decision": "error", "reason": f"derive failed: {err[:120]}"}
-
-    rc, baseline, err = claude_run(_fill(_BASELINE, PROJECT=project, PROBE=probe), max_turns)
-    if rc != 0 or not baseline.strip():
-        return {**base, "decision": "error", "probe": probe, "reason": f"baseline failed: {err[:120]}"}
-
-    rc, jout, err = claude_run(
-        _fill(_JUDGE, PROBE=probe, BASELINE=baseline.strip(), NOTE=text), max_turns)
+    rc, tout, err = claude_run(_fill(_TRIAGE, PROJECT=project, NOTE=text), max_turns)
     if rc != 0:
-        return {**base, "decision": "error", "probe": probe, "reason": f"judge failed: {err[:120]}"}
-    j = _parse_verdict(jout)
+        return {**base, "decision": "error", "reason": f"triage failed: {err[:120]}"}
+    j = _parse_verdict(tout)
     if j is None:
-        return {**base, "decision": "error", "probe": probe, "reason": "judge output unparseable"}
+        return {**base, "decision": "error", "reason": "triage output unparseable"}
+
+    probe, stage = "", "triage"
+    if j["verdict"] == "NEEDS-BASELINE":
+        stage, probe = "ablation", j["probe"]
+        rc, baseline, err = claude_run(_fill(_BASELINE, PROJECT=project, PROBE=probe), max_turns)
+        if rc != 0 or not baseline.strip():
+            return {**base, "decision": "error", "stage": stage, "probe": probe,
+                    "reason": f"baseline failed: {err[:120]}"}
+        rc, jout, err = claude_run(
+            _fill(_JUDGE, PROBE=probe, BASELINE=baseline.strip(), NOTE=text), max_turns)
+        if rc != 0:
+            return {**base, "decision": "error", "stage": stage, "probe": probe,
+                    "reason": f"judge failed: {err[:120]}"}
+        j = _parse_verdict(jout)
+        if j is None or j["verdict"] == "NEEDS-BASELINE":
+            return {**base, "decision": "error", "stage": stage, "probe": probe,
+                    "reason": "judge output unparseable"}
+
     verdict, confidence, reason = j["verdict"], j["confidence"], j["reason"]
     # Conservative: act (DROP/TRIM) only on a clear, high-confidence call; else KEEP.
     if confidence != "high" or verdict == "KEEP":
-        return {**base, "confidence": confidence, "probe": probe,
+        return {**base, "stage": stage, "confidence": confidence, "probe": probe,
                 "reason": reason or f"{verdict.lower()} (kept)"}
     if verdict == "DROP":
-        return {"rel": learning_rel, "decision": "drop", "confidence": confidence,
-                "reason": reason, "probe": probe}
+        return {"rel": learning_rel, "decision": "drop", "stage": stage,
+                "confidence": confidence, "reason": reason, "probe": probe}
     return {"rel": learning_rel, "decision": "trim", "trimmed": j["trimmed"],
-            "confidence": confidence, "reason": reason, "probe": probe}
+            "stage": stage, "confidence": confidence, "reason": reason, "probe": probe}
 
 
 def record_drop(vault: Path, verdict: dict) -> bool:
-    """Delete the regenerable learning and append a `## Verify-dropped` trace to its
-    ticket `_index.md` so capture/finalize won't re-propose it (no re-add loop) and a
-    human can audit. Returns True if the file was removed."""
-    rel = verdict["rel"]
-    learning = vault / rel
-    name = Path(rel).stem
-    idx = _ticket_index(vault, rel)
-    if idx is not None:
-        try:
-            cur = idx.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            cur = ""
-        stamp = date.today().isoformat()
-        line = (f"- {stamp} dropped `{name}` — regenerable from general knowledge "
-                f"(verify-by-ablation). {verdict.get('reason', '').strip()}")
-        if "## Verify-dropped" in cur:
-            cur = cur.rstrip() + "\n" + line + "\n"
-        else:
-            cur = cur.rstrip() + "\n\n## Verify-dropped\n" + line + "\n"
-        try:
-            idx.write_text(cur, encoding="utf-8")
-        except OSError:
-            pass
+    """Delete a learning judged to carry no transferable knowledge. No vault marker:
+    the sync log keeps the verdict + reason and the vault is git-versioned — that is
+    the audit. Not re-proposing dropped content is the producer gate's job (the
+    worth-saving test), not a ledger's. Returns True if the file was removed."""
     try:
-        learning.unlink()
+        (vault / verdict["rel"]).unlink()
         return True
     except OSError:
         return False
@@ -335,23 +367,27 @@ def verify_paths(vault: Path, rels: list[str], cap: int | None = None,
     dropped, trimmed, kept, errors = [], [], 0, 0
     for rel in rels:
         v = verify_learning(vault, rel)
+        via = v.get("stage", "?")
         if v["decision"] == "drop":
             if dry_run:
-                log(f"  [verify] WOULD DROP {rel} — {v['reason']}")
+                log(f"  [verify] WOULD DROP {rel} — [{via}] {v['reason']}")
             elif record_drop(vault, v):
-                log(f"  [verify] dropped {rel} — regenerable ({v['reason']})")
+                log(f"  [verify] dropped {rel} — [{via}] {v['reason']}")
             dropped.append(rel)
         elif v["decision"] == "trim":
             if dry_run:
-                log(f"  [verify] WOULD TRIM {rel} — {v['reason']}")
+                log(f"  [verify] WOULD TRIM {rel} — [{via}] {v['reason']}")
             elif record_trim(vault, rel, v["trimmed"], v["reason"]):
-                log(f"  [verify] trimmed {rel} — kept local delta ({v['reason']})")
+                log(f"  [verify] trimmed {rel} — [{via}] kept local delta ({v['reason']})")
             trimmed.append(rel)
         elif v["decision"] == "error":
             errors += 1
             log(f"  [verify] kept {rel} — check failed, conservative keep ({v['reason']})")
         else:
             kept += 1
+            # KEEP verdicts used to be silent — false-KEEPs were unauditable. One
+            # line with the judge's reason makes the lenient path tunable.
+            log(f"  [verify] kept {rel} — [{via}] {v.get('reason') or 'all-gold'}")
     if deferred:
         log(f"  [verify] deferred {len(deferred)} learning(s) over cap={cap}: {', '.join(deferred[:5])}{'…' if len(deferred) > 5 else ''}")
     return {"checked": len(rels), "dropped": dropped, "trimmed": trimmed, "kept": kept,
