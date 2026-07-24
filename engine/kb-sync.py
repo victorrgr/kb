@@ -1545,7 +1545,9 @@ Full diff (may be truncated):
 {hints_block}{pre_block}
 Task:
 1. Check if the KB folder `{vault}/{folder}/` already exists (exact path — derives from the branch, not a numeric id). Use Glob or Bash `ls`.
-2. If missing: create `{vault}/{folder}/Learnings/` and `{vault}/{folder}/_index.md` with this frontmatter (English schema):
+2. If missing: create `{vault}/{folder}/_index.md` with this frontmatter (English schema).
+   Do NOT pre-create `{vault}/{folder}/Learnings/` — the folder is born with the first
+   learning you write into it (a no-learning ticket keeps only its `_index.md` router):
 ```yaml
 ---
 project: {repo.name}
