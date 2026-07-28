@@ -2340,7 +2340,12 @@ def main():
                     if err.strip():
                         print(f"    stderr: {err.strip()[:500]}")
                 elif not args.dry_run:
-                    bump_session_offsets(hints)
+                    if not backfill:
+                        # Backfill skeleton doesn't author knowledge — the same-run
+                        # finalize does, and it must see the raw session excerpts.
+                        # Bumping here would consume the transcript window before
+                        # the author reads it (finalize bumps after it runs).
+                        bump_session_offsets(hints)
                     if bump_hwm(state, origin_norm, branch, repo):
                         save_run_state(state)
                     if branch in exp_branches:
