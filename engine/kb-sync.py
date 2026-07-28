@@ -944,6 +944,31 @@ def diff_two_dot(repo: Path, base: str, ref: str, max_chars: int = 60000):
     return out
 
 
+def merge_commit_diff(repo: Path, ref: str, int_ref: str, max_chars: int = 60000):
+    """Landed contribution of a branch merged via merge commit (method=ancestor).
+
+    Once ref is an ancestor of the integration, merge-base(integration, ref) IS ref,
+    so any base..ref diff is structurally empty — finalize would run with zero code
+    evidence and fall back to session excerpts, which also contain tried-and-ABANDONED
+    approaches (the 2026-07-28 run stated a reverted @BatchSize as shipped this way).
+    The real evidence is the merge commit that carried ref into the integration's
+    first-parent line: the oldest merge on the ancestry path, diffed against its first
+    parent. Returns "" when no merge commit exists (fast-forward) — the caller must
+    treat that as no-evidence, never as "the branch landed nothing".
+    """
+    if not ref or not int_ref:
+        return ""
+    merges = run_git(["rev-list", "--merges", "--ancestry-path", "--reverse",
+                      f"{ref}..{int_ref}"], repo, timeout=120).stdout.strip().splitlines()
+    if not merges:
+        return ""
+    m = merges[0]
+    out = run_git(["diff", f"{m}^1", m], repo, timeout=120).stdout
+    if len(out) > max_chars:
+        return out[:max_chars] + f"\n\n[... truncated, full diff was {len(out)} chars ...]"
+    return out
+
+
 def parse_frontmatter(path: Path):
     txt = path.read_text(encoding="utf-8")
     m = FM_RE.match(txt)
@@ -1112,7 +1137,7 @@ def detect_merge(repo: Path, integration_branches: list, branch: str):
         if method:
             landed = run_git(["log", "-1", "--format=%ad", "--date=short", ref], repo).stdout.strip()
             return {"status": "merged", "integration": intb, "method": method,
-                    "ref": ref, "merge_base": mb,
+                    "ref": ref, "merge_base": mb, "integration_ref": int_ref,
                     "landed_date": landed or datetime.now().strftime("%Y-%m-%d")}
     return None
 
@@ -1501,6 +1526,11 @@ def capture_prompt(cfg, workspace, repo, branch, tipo, slug, folder_rel, default
         "adds=0`. A learning written here would duplicate what finalize is about to author (a "
         "same-run twin).\n"
     ) if merged else ""
+    # Backfill dates from the branch's history, not the run: opened=today on an old
+    # branch postdates its own resolution (the 39158 skeleton shipped opened > resolved).
+    opened_line = ("<YYYY-MM-DD of the OLDEST commit listed below — this branch already "
+                   "landed, so 'today' would postdate the resolution>" if merged
+                   else "<YYYY-MM-DD today>")
     if pre_extracted:
         step3_text = (
             "3. **Audit mode (pre-fetched):** project- and workspace-scope learnings are in the "
@@ -1555,7 +1585,7 @@ project: {repo.name}
 slug: {slug}
 title:
 status: open
-opened: <YYYY-MM-DD today>
+opened: {opened_line}
 resolved:
 last_update: <YYYY-MM-DD today>
 apparent_problem: |-
@@ -1626,10 +1656,16 @@ def finalize_prompt(cfg, workspace, repo, ticket, res, landed_diff, hints, pre_e
             f"2. Also read `{vault}/{workspace}/{repo.name}/Learnings/*.md` (project scope) and "
             f"`{vault}/{workspace}/Learnings/*.md` (workspace scope) — frontmatter + first paragraph of each."
         )
-    if res["status"] == "merged":
+    if res["status"] == "merged" and landed_diff.strip():
         how = (f"The branch landed on `{res['integration']}` (detected via "
                f"{res['method']}). The diff it contributed is below.")
         diff_block = f"\nWhat the branch landed:\n```diff\n{landed_diff}\n```\n"
+    elif res["status"] == "merged":
+        how = (f"The branch landed on `{res['integration']}` (detected via "
+               f"{res['method']}), but its landed diff could not be reconstructed "
+               "(fast-forward merge or clone limits). You have NO code evidence of "
+               "what shipped — the no-diff rule in step 3 applies in full.")
+        diff_block = ""
     elif res["status"] == "manual":
         how = ("The user explicitly closed this ticket via `/kb-mark --done`. "
                "Synthesize `actual_solution` from the accumulated `_index.md` + Learnings.")
@@ -1653,6 +1689,7 @@ Resolved date: {res['landed_date']}
 Task:
 {steps12_text}
 3. Set `actual_solution` as a SHORT ledger pointer (1-2 lines), NOT the knowledge itself. The `_index` is a ROUTER: it helps a future reader FIND this ticket by symptom; the transferable knowledge lives in Learnings (gold-gated in step 4). So name the root cause in ONE clause, then point to the learning that carries the lesson with [[…]] — an existing pattern learning if one covers it, or the new learning you ADD in step 4 if the lesson clears the worth-saving test. Never write a diagnosis essay or a tutorial here, and never narrate the diff ("Reactivated…"/"Added…"). If the lesson is regenerable/textbook (fails step 4's test), do NOT smuggle it into `actual_solution` — keep the pointer bare ("Root cause X; resolved via <existing pattern>, no new transferable rule."). Example shape: "Root cause: PK do destino reusada como FK de origem; resolvido pelo upsert-por-código-de-integração — ver [[upsert-por-codigo-integracao-orelseget]]."
+   **Shipped-evidence rule:** the landed diff is the ONLY proof of what shipped. Session excerpts/transcripts also contain tried-and-ABANDONED approaches, so never name a technique in `actual_solution` unless the landed diff (or a confirmed learning) shows it landed. With no landed diff available, state the root cause and stop — no implementation techniques sourced from excerpts alone.
 4. Audit each existing learning (ticket + project + workspace scope):
    - CONFIRMS — keep.
    - REFUTES — correct the file, add `## Correction history` line.
@@ -2360,7 +2397,13 @@ def main():
                     if merged:
                         res = merged
                         desc = f"merged into {res['integration']} ({res['method']})"
-                        landed_diff = diff_two_dot(ctx_repo, res["merge_base"], res["ref"])
+                        if res["method"] == "ancestor":
+                            # merge_base == ref here; diff the merge commit instead
+                            # (see merge_commit_diff).
+                            landed_diff = merge_commit_diff(ctx_repo, res["ref"],
+                                                            res.get("integration_ref"))
+                        else:
+                            landed_diff = diff_two_dot(ctx_repo, res["merge_base"], res["ref"])
                     elif alive:
                         # branch still exists in some clone and is not merged -> still open
                         continue
