@@ -295,13 +295,23 @@ def verify_learning(vault: Path, learning_rel: str, max_turns: int = DEFAULT_MAX
             "stage": stage, "confidence": confidence, "reason": reason, "probe": probe}
 
 
+def _prune_empty_learnings_dir(folder: Path) -> None:
+    try:
+        if folder.name == "Learnings" and not any(folder.iterdir()):
+            folder.rmdir()
+    except OSError:
+        pass
+
+
 def record_drop(vault: Path, verdict: dict) -> bool:
     """Delete a learning judged to carry no transferable knowledge. No vault marker:
     the sync log keeps the verdict + reason and the vault is git-versioned — that is
     the audit. Not re-proposing dropped content is the producer gate's job (the
     worth-saving test), not a ledger's. Returns True if the file was removed."""
     try:
-        (vault / verdict["rel"]).unlink()
+        target = vault / verdict["rel"]
+        target.unlink()
+        _prune_empty_learnings_dir(target.parent)
         return True
     except OSError:
         return False

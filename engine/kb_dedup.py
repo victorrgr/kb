@@ -240,6 +240,14 @@ def repoint_links(vault: Path, old_slug: str, new_slug: str) -> int:
     return changed
 
 
+def _prune_empty_learnings_dir(folder: Path) -> None:
+    try:
+        if folder.name == "Learnings" and not any(folder.iterdir()):
+            folder.rmdir()
+    except OSError:
+        pass
+
+
 def _add_dedup_trace(body: str, keeper_rel: str, dropped_rel: str) -> str:
     line = (f"- {date.today().isoformat()} merged `{Path(dropped_rel).stem}` into this note "
             f"(kb_dedup, twin). Sources: `{keeper_rel}` + `{dropped_rel}`.")
@@ -280,7 +288,9 @@ def resolve_pair(vault: Path, a_rel: str, b_rel: str, max_turns: int = DEFAULT_M
         return {**base, "action": "error", "reason": f"keeper write failed: {e}"}
     repointed = repoint_links(vault, Path(dropped).stem, Path(keeper).stem)
     try:
-        (vault / dropped).unlink()
+        dpath = vault / dropped
+        dpath.unlink()
+        _prune_empty_learnings_dir(dpath.parent)
     except OSError as e:
         return {**base, "action": "error", "reason": f"dropped unlink failed: {e}"}
     return {**base, "action": "merged", "reason": f"folded; repointed {repointed} link-file(s)"}
