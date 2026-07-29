@@ -177,7 +177,7 @@ def main():
           str([(d["kind"], d["score"]) for d in out]))
 
     # 14. among reviews, a same-folder pair sorts before a higher-scoring cross-folder
-    #     one — the cross-pass twin the user flagged surfaces ahead of distant siblings.
+    #     one — a cross-pass twin surfaces ahead of distant siblings.
     out = run(mod, [A], {A: [{"path": B, "score": 0.80},   # same-folder review
                              {"path": X, "score": 0.95}]})  # cross-folder review, higher
     check("same-folder review sorts before higher cross-folder",

@@ -301,9 +301,7 @@ def main():
 
     # Bind + write the lock BEFORE loading the model so clients (statusline TCP
     # probe, retrieve hook, spawn-hook reuse check) see a healthy daemon within
-    # milliseconds instead of during the ~2-4s model load. Previously the model
-    # loaded first, so a freshly spawned daemon was unreachable for seconds and
-    # the statusline flashed the BM25-fallback warning until the next refresh.
+    # milliseconds instead of during the ~2-4s model load.
     port = DEFAULT_PORT
     try:
         server = bind_server(port)

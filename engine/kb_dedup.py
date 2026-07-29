@@ -65,8 +65,7 @@ kb_config = _load_sibling("kb_config", "kb_config.py")
 
 def claude_run(prompt: str, max_turns: int = DEFAULT_MAX_TURNS, timeout: int = 300):
     # Same model pin as sync/verify/consolidate: the merge/twin judgment must not
-    # drift with the host CLI's interactive default (the 2026-07-29 run resolved
-    # against the unpinned default and the call failed -> silent keep_both).
+    # drift with the host CLI's interactive default.
     cmd = (["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
            + (kb_config.headless_model_args() if kb_config is not None else []))
     try:
@@ -253,7 +252,7 @@ def _add_dedup_trace(body: str, keeper_rel: str, dropped_rel: str) -> str:
             f"(kb_dedup, twin). Sources: `{keeper_rel}` + `{dropped_rel}`.")
     if line in body:
         # The resolve LLM sometimes writes the trace itself despite instructions;
-        # appending again would double it (2026-07-29 TupleMapperUtils merge).
+        # appending again would double it.
         return body
     if "## Dedup history" in body:
         return body.rstrip() + "\n" + line + "\n"

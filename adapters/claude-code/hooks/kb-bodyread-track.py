@@ -11,10 +11,10 @@ actually *consumed* (not just injected). Two signals:
     maintenance, e.g. editing _index.md). Superset of cited.
 
 Read-only by design: the injected footer directs body reads through the
-built-in Read tool (absolute vault path), which empirically does ~16x more
-vault reads than the obsidian MCP (146 vs 9 across history). Read is also
-grep-able and behaves consistently across sessions. The MCP read path is not
-tracked — the footer steers everything to Read.
+built-in Read tool (absolute vault path), which empirically does far more of
+the vault reads than the obsidian MCP. Read is also grep-able and behaves
+consistently across sessions. The MCP read path is not tracked — the footer
+steers everything to Read.
 
 Writes its own sidecar (kb-bodyread-{session}.json); reads cited_keys from the
 token sidecar (kb-tokens-{session}.json) written by kb_retrieve.py. No write

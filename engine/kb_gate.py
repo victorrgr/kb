@@ -2,8 +2,7 @@
 
 Consumed by kb-sync (capture + finalize prompts) and kb-consolidate (map-pass
 hard rules); kb_verify judges with the same categories in its own two-stage
-prompts. One text for every producer — no paraphrase drift (the 2026-07-23
-audit found consolidate enforcing a stale one-line summary of an older bar).
+prompts. One text for every producer — no paraphrase drift.
 """
 
 WORTH_SAVING_TEST = """**Worth-saving test — a learning must pass BOTH gates, or SKIP (when in doubt, SKIP):**

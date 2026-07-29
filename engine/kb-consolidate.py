@@ -22,11 +22,11 @@ retrieval"), so consolidation is built to be impossible to trust by accident:
     exact vault path. No "most recent / best guess" — the rule the whole engine
     lives by.
   * BUDGETED. A workspace can hold hundreds of learnings; consolidating it in one
-    LLM call would blow context and budget (the backfill incident is the scar).
-    So it's map-reduce: one bounded pass per project (the map), then a small
-    reduce over project-level summaries to catch cross-project duplicates — never
-    a single monster call. A per-run project cap drains a large workspace
-    gradually; deferred projects run next time.
+    LLM call would blow context and budget. So it's map-reduce: one bounded pass
+    per project (the map), then a small reduce over project-level summaries to
+    catch cross-project duplicates — never a single monster call. A per-run
+    project cap drains a large workspace gradually; deferred projects run next
+    time.
 
 Repo-signal freshness: learnings cite concrete code symbols (a class, a method).
 Before the map pass, each learning's most distinctive symbols are grepped against

@@ -950,11 +950,10 @@ def merge_commit_diff(repo: Path, ref: str, int_ref: str, max_chars: int = 60000
     Once ref is an ancestor of the integration, merge-base(integration, ref) IS ref,
     so any base..ref diff is structurally empty — finalize would run with zero code
     evidence and fall back to session excerpts, which also contain tried-and-ABANDONED
-    approaches (the 2026-07-28 run stated a reverted @BatchSize as shipped this way).
-    The real evidence is the merge commit that carried ref into the integration's
-    first-parent line: the oldest merge on the ancestry path, diffed against its first
-    parent. Returns "" when no merge commit exists (fast-forward) — the caller must
-    treat that as no-evidence, never as "the branch landed nothing".
+    approaches. The real evidence is the merge commit that carried ref into the
+    integration's first-parent line: the oldest merge on the ancestry path, diffed
+    against its first parent. Returns "" when no merge commit exists (fast-forward) —
+    the caller must treat that as no-evidence, never as "the branch landed nothing".
     """
     if not ref or not int_ref:
         return ""
@@ -1463,8 +1462,8 @@ def dedup_scan(report, vault: Path, threshold: float = 0.80,
                     "a_new": a_new, "b_new": b_new, "same_dir": same_dir,
                     "kind": "twin" if (a_new and b_new) else "review",
                 })
-        # twins first, then same-folder pairs (the cross-pass case the user flagged),
-        # then by score — both forms of duplicate surface ahead of distant near-siblings.
+        # twins first, then same-folder pairs, then by score — both forms of
+        # duplicate surface ahead of distant near-siblings.
         out.sort(key=lambda d: (d["kind"] != "twin", not d["same_dir"], -d["score"]))
         return out[:max_pairs]
     except kb_embed.EmbeddingsUnavailable as e:
@@ -1527,7 +1526,7 @@ def capture_prompt(cfg, workspace, repo, branch, tipo, slug, folder_rel, default
         "same-run twin).\n"
     ) if merged else ""
     # Backfill dates from the branch's history, not the run: opened=today on an old
-    # branch postdates its own resolution (the 39158 skeleton shipped opened > resolved).
+    # branch postdates its own resolution.
     opened_line = ("<YYYY-MM-DD of the OLDEST commit listed below — this branch already "
                    "landed, so 'today' would postdate the resolution>" if merged
                    else "<YYYY-MM-DD today>")

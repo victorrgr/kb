@@ -91,8 +91,8 @@ def test_finalize_promotes_challenges():
     check("evidence bar for broad scopes kept",
           "Workspace/project-scope corrections need concrete evidence" in p)
     check("taxonomy intact", all(k in p for k in ("CONFIRMS", "REFUTES", "ADJUSTS", "ADDS")))
-    # anti-twin guard on ADDS: finalize created the 40643 twin because its ADD rule
-    # lacked the "one insight = one file / prefer ADJUST over a near-dup" clause capture has.
+    # anti-twin guard on ADDS: finalize's ADD rule must carry the same "one insight
+    # = one file / prefer ADJUST over a near-dup" clause capture has.
     check("finalize ADDS has anti-twin guard",
           "One insight = one file" in p and "near-dup" in _flat(p))
     check("finalize anti-twin refers to step 1's own-ticket learnings",
