@@ -186,7 +186,7 @@ Do they teach the SAME core rule/lesson (a twin / near-duplicate), or DIFFERENT 
 - SAME core rule -> MERGE, even if each side carries a unique detail. A unique example, symbol, constant, config key or gotcha on ONE side does NOT make them distinct — it is exactly what the merge must FOLD IN. Two notes stating the same rule where each adds one detail are twins -> MERGE and keep both details.
 - DIFFERENT actionable facts (same topic area, but each states a rule the other does not) -> output exactly: DECISION: KEEP_BOTH
 - Unsure -> DECISION: KEEP_BOTH (conservative).
-- On MERGE, output the MERGED note for the KEEPER, folding in EVERY unique fact, nuance, code symbol, constant, gotcha and wikilink from BOTH (lossless — drop nothing the OTHER had). Keep the keeper's frontmatter (merge tags). Write the prose in the same language as the notes.
+- On MERGE, output the MERGED note for the KEEPER, folding in EVERY unique fact, nuance, code symbol, constant, gotcha and wikilink from BOTH (lossless — drop nothing the OTHER had). Keep the keeper's frontmatter (merge tags). Write the prose in the same language as the notes. Do NOT add a `## Dedup history` line for THIS merge — the engine appends it (keep any existing history lines untouched).
 
 Output format EXACTLY:
 DECISION: MERGE
@@ -243,6 +243,10 @@ def repoint_links(vault: Path, old_slug: str, new_slug: str) -> int:
 def _add_dedup_trace(body: str, keeper_rel: str, dropped_rel: str) -> str:
     line = (f"- {date.today().isoformat()} merged `{Path(dropped_rel).stem}` into this note "
             f"(kb_dedup, twin). Sources: `{keeper_rel}` + `{dropped_rel}`.")
+    if line in body:
+        # The resolve LLM sometimes writes the trace itself despite instructions;
+        # appending again would double it (2026-07-29 TupleMapperUtils merge).
+        return body
     if "## Dedup history" in body:
         return body.rstrip() + "\n" + line + "\n"
     return body.rstrip() + "\n\n## Dedup history\n" + line + "\n"
