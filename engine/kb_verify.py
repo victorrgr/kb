@@ -18,19 +18,19 @@ and general reasoning -> it is noise that dilutes retrieval -> DROP. If the cold
 misses/contradicts it, the note carries something the model can't produce on its own ->
 GOLD -> KEEP. If the cold answer reproduces only the GENERIC part while the note also
 holds a local/domain fact -> TRIM to that delta (cut the regenerable tutorial, keep the
-fact). (GATE 2 nuance, revised 2026-07-02: a cross-file/hidden FACT — the existence and
-contract of a util/hook/convention — is still KEPT (the cold baseline has no repo, so it
-cannot reproduce it). But a step-by-step WALKTHROUGH of how one method works internally is
+fact). (GATE 2 nuance: a cross-file/hidden FACT — the existence and contract of a
+util/hook/convention — is still KEPT (the cold baseline has no repo, so it cannot
+reproduce it). But a step-by-step WALKTHROUGH of how one method works internally is
 NOT: a future engineer reconstructs it by reading that method, so it is a tutorial of the
 source, not knowledge. The judge cuts such walkthroughs directly from the note text —
-existence/contract = keep, internal walkthrough = cut. Revised 2026-07-22: third cut
-class EVENT-BOUND — passages narrating THIS ticket's event (pre-fix code, what the fix
-changed, the one-off fix choice + its rationale) are diary, not knowledge; only decisions
-that bind FUTURE work are gold. Same revision removed the worked "gold" example the judge
-shared with WORTH_SAVING_TEST: capture had learned to costume borderline notes in the
-exemplar's phrasing ("superset-safe") and the judge then pattern-matched its own example
-as gold — the judge now gets abstract categories only. KEEP verdicts are logged with the
-judge's reason so false-KEEPs are auditable.)
+existence/contract = keep, internal walkthrough = cut. Third cut class EVENT-BOUND —
+passages narrating THIS ticket's event (pre-fix code, what the fix changed, the one-off
+fix choice + its rationale) are diary, not knowledge; only decisions that bind FUTURE
+work are gold. The judge and WORTH_SAVING_TEST must never share a worked "gold" example:
+a producer can converge on the exemplar's specific phrasing and the judge then
+pattern-matches that phrasing as gold instead of judging content — so the judge gets
+abstract categories only. KEEP verdicts are logged with the judge's reason so
+false-KEEPs are auditable.)
 
 Producer-agnostic: runs on whatever learning files a capture/finalize call wrote or
 modified (covers BOTH; never touches human edits made between syncs), and also as a
@@ -45,10 +45,10 @@ Safety — the vault is the sensitive point ("a bad write poisons future retriev
     (the "10 plausible bugs" failure mode observed in testing).
   * NO-LEAK probe. The derived probe is a forward task that must not reveal the note's
     own conclusion, else the baseline trivially "regenerates" it.
-  * DROP deletes outright (validation-phase decision, 2026-07-23): no vault marker.
-    The sync log records verdict + reason and the vault is git-versioned — that is
-    the audit trail. Keeping junk out on future runs is the producer gate's job
-    (the worth-saving test), not a `## Verify-dropped` ledger's.
+  * DROP deletes outright: no vault marker. The sync log records verdict + reason
+    and the vault is git-versioned — that is the audit trail. Keeping junk out on
+    future runs is the producer gate's job (the worth-saving test), not a
+    `## Verify-dropped` ledger's.
 """
 from __future__ import annotations
 
@@ -99,8 +99,8 @@ def _project_of(rel: str) -> str:
 
 
 # --- the ablation prompts (placeholders, not f-strings, so braces never collide) -----
-# Two-stage since 2026-07-22: TRIAGE judges (b)/(c) straight from the note text —
-# those cuts are about the note's own nature, no evidence needed. Only when the
+# Two-stage: TRIAGE judges (b)/(c) straight from the note text — those cuts are
+# about the note's own nature, no evidence needed. Only when the
 # verdict hinges on (a) TRAINING-regenerable content does the probe -> cold
 # baseline -> evidence judge path run. The category/rule text is SHARED between
 # the two stages (single source, no drift); each stage fills <<TRAINING_RULE>>
@@ -395,8 +395,6 @@ def verify_paths(vault: Path, rels: list[str], cap: int | None = None,
             log(f"  [verify] kept {rel} — check failed, conservative keep ({v['reason']})")
         else:
             kept += 1
-            # KEEP verdicts used to be silent — false-KEEPs were unauditable. One
-            # line with the judge's reason makes the lenient path tunable.
             log(f"  [verify] kept {rel} — [{via}] {v.get('reason') or 'all-gold'}")
     if deferred:
         log(f"  [verify] deferred {len(deferred)} learning(s) over cap={cap}: {', '.join(deferred[:5])}{'…' if len(deferred) > 5 else ''}")
