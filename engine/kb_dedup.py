@@ -48,9 +48,9 @@ SAME_DIR_THRESHOLD = 0.72   # same Learnings/ dir — likelier a real twin (mirr
 DEFAULT_DEDUP_CAP = 20      # pairs resolved per run (batch sweep)
 
 
-def _load_kb_embed():
+def _load_sibling(name: str, filename: str):
     here = Path(__file__).resolve().parent
-    spec = importlib.util.spec_from_file_location("kb_embed", here / "kb-embed.py")
+    spec = importlib.util.spec_from_file_location(name, here / filename)
     try:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
@@ -59,11 +59,16 @@ def _load_kb_embed():
         return None
 
 
-kb_embed = _load_kb_embed()
+kb_embed = _load_sibling("kb_embed", "kb-embed.py")
+kb_config = _load_sibling("kb_config", "kb_config.py")
 
 
 def claude_run(prompt: str, max_turns: int = DEFAULT_MAX_TURNS, timeout: int = 300):
-    cmd = ["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+    # Same model pin as sync/verify/consolidate: the merge/twin judgment must not
+    # drift with the host CLI's interactive default (the 2026-07-29 run resolved
+    # against the unpinned default and the call failed -> silent keep_both).
+    cmd = (["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+           + (kb_config.headless_model_args() if kb_config is not None else []))
     try:
         r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout)
@@ -181,7 +186,7 @@ Do they teach the SAME core rule/lesson (a twin / near-duplicate), or DIFFERENT 
 - SAME core rule -> MERGE, even if each side carries a unique detail. A unique example, symbol, constant, config key or gotcha on ONE side does NOT make them distinct — it is exactly what the merge must FOLD IN. Two notes stating the same rule where each adds one detail are twins -> MERGE and keep both details.
 - DIFFERENT actionable facts (same topic area, but each states a rule the other does not) -> output exactly: DECISION: KEEP_BOTH
 - Unsure -> DECISION: KEEP_BOTH (conservative).
-- On MERGE, output the MERGED note for the KEEPER, folding in EVERY unique fact, nuance, code symbol, constant, gotcha and wikilink from BOTH (lossless — drop nothing the OTHER had). Keep the keeper's frontmatter (merge tags). Write the prose in the same language as the notes.
+- On MERGE, output the MERGED note for the KEEPER, folding in EVERY unique fact, nuance, code symbol, constant, gotcha and wikilink from BOTH (lossless — drop nothing the OTHER had). Keep the keeper's frontmatter (merge tags). Write the prose in the same language as the notes. Do NOT add a `## Dedup history` line for THIS merge — the engine appends it (keep any existing history lines untouched).
 
 Output format EXACTLY:
 DECISION: MERGE
@@ -235,9 +240,21 @@ def repoint_links(vault: Path, old_slug: str, new_slug: str) -> int:
     return changed
 
 
+def _prune_empty_learnings_dir(folder: Path) -> None:
+    try:
+        if folder.name == "Learnings" and not any(folder.iterdir()):
+            folder.rmdir()
+    except OSError:
+        pass
+
+
 def _add_dedup_trace(body: str, keeper_rel: str, dropped_rel: str) -> str:
     line = (f"- {date.today().isoformat()} merged `{Path(dropped_rel).stem}` into this note "
             f"(kb_dedup, twin). Sources: `{keeper_rel}` + `{dropped_rel}`.")
+    if line in body:
+        # The resolve LLM sometimes writes the trace itself despite instructions;
+        # appending again would double it (2026-07-29 TupleMapperUtils merge).
+        return body
     if "## Dedup history" in body:
         return body.rstrip() + "\n" + line + "\n"
     return body.rstrip() + "\n\n## Dedup history\n" + line + "\n"
@@ -271,7 +288,9 @@ def resolve_pair(vault: Path, a_rel: str, b_rel: str, max_turns: int = DEFAULT_M
         return {**base, "action": "error", "reason": f"keeper write failed: {e}"}
     repointed = repoint_links(vault, Path(dropped).stem, Path(keeper).stem)
     try:
-        (vault / dropped).unlink()
+        dpath = vault / dropped
+        dpath.unlink()
+        _prune_empty_learnings_dir(dpath.parent)
     except OSError as e:
         return {**base, "action": "error", "reason": f"dropped unlink failed: {e}"}
     return {**base, "action": "merged", "reason": f"folded; repointed {repointed} link-file(s)"}
