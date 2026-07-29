@@ -48,9 +48,9 @@ SAME_DIR_THRESHOLD = 0.72   # same Learnings/ dir — likelier a real twin (mirr
 DEFAULT_DEDUP_CAP = 20      # pairs resolved per run (batch sweep)
 
 
-def _load_kb_embed():
+def _load_sibling(name: str, filename: str):
     here = Path(__file__).resolve().parent
-    spec = importlib.util.spec_from_file_location("kb_embed", here / "kb-embed.py")
+    spec = importlib.util.spec_from_file_location(name, here / filename)
     try:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
@@ -59,11 +59,16 @@ def _load_kb_embed():
         return None
 
 
-kb_embed = _load_kb_embed()
+kb_embed = _load_sibling("kb_embed", "kb-embed.py")
+kb_config = _load_sibling("kb_config", "kb_config.py")
 
 
 def claude_run(prompt: str, max_turns: int = DEFAULT_MAX_TURNS, timeout: int = 300):
-    cmd = ["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+    # Same model pin as sync/verify/consolidate: the merge/twin judgment must not
+    # drift with the host CLI's interactive default (the 2026-07-29 run resolved
+    # against the unpinned default and the call failed -> silent keep_both).
+    cmd = (["claude", "--print", "--max-turns", str(max_turns), "--dangerously-skip-permissions"]
+           + (kb_config.headless_model_args() if kb_config is not None else []))
     try:
         r = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout)
