@@ -65,7 +65,8 @@ def _create_windows(repo_root: Path, py: str, server: Path, dry_run: bool) -> di
         lnk.parent.mkdir(parents=True, exist_ok=True)
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
                            capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=60)
+                           errors="replace", timeout=60,
+                           creationflags=(0x08000000 if os.name == "nt" else 0))
         report["created"] = r.returncode == 0 and lnk.exists()
         if not report["created"]:
             report["error"] = (r.stderr or r.stdout or "powershell create failed").strip()[:300]

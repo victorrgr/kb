@@ -83,6 +83,28 @@ def main() -> int:
     check("cron parser reads only the managed block",
           scheduler.parse_times_from_cron(tab) == ["09:05", "23:55"])
 
+    print("test_no_console_window")
+    # The manager runs console-less (spawned CREATE_NO_WINDOW), so every console
+    # child it launches must opt out too or Windows allocates a visible console
+    # for it. Pure: we capture the kwargs instead of invoking schtasks.
+    expected = 0x08000000 if sys.platform == "win32" else 0
+    seen = {}
+    real_run = scheduler.subprocess.run
+
+    class _R:
+        returncode, stdout, stderr = 1, "", ""
+
+    scheduler.subprocess.run = lambda *a, **k: (seen.update(k), _R())[1]
+    try:
+        scheduler._status_windows()
+        check("schtasks query passes creationflags", "creationflags" in seen,
+              f"kwargs={sorted(seen)}")
+        check("creationflags is CREATE_NO_WINDOW on win32, else 0",
+              seen.get("creationflags") == expected,
+              f"got={seen.get('creationflags')!r} want={expected!r}")
+    finally:
+        scheduler.subprocess.run = real_run
+
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

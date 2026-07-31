@@ -21,11 +21,18 @@ by the orchestrator's diff and by tests on a foreign OS.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# The manager server is spawned with CREATE_NO_WINDOW, so it owns no console.
+# On Windows a console-less parent that launches a console app (schtasks.exe)
+# makes the OS allocate a fresh console window for the child — a visible flash
+# on every /api/status poll. CREATE_NO_WINDOW on the child suppresses it.
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 TASK_NAME = "ClaudeKbSync"          # Windows task / launchd label stem / cron marker
 DEFAULT_TIME = "01:00"             # daily, local time
@@ -120,7 +127,8 @@ def _register_windows(kb_dir: Path, python_exe: str, times: list[str], dry_run: 
     try:
         cmd = ["schtasks", "/Create", "/TN", TASK_NAME, "/XML", tmp, "/F"]
         report["command"] = subprocess.list2cmdline(cmd)
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                           creationflags=_NO_WINDOW)
         report["registered"] = r.returncode == 0
         report["stdout"] = r.stdout.strip()
         if r.returncode != 0:
@@ -135,7 +143,8 @@ def _register_windows(kb_dir: Path, python_exe: str, times: list[str], dry_run: 
 
 def _status_windows() -> dict:
     r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/XML"],
-                       capture_output=True, text=True, errors="replace")
+                       capture_output=True, text=True, errors="replace",
+                       creationflags=_NO_WINDOW)
     out = {"os": "windows", "task": TASK_NAME, "exists": r.returncode == 0}
     if r.returncode == 0:
         out["times"] = parse_times_from_task_xml(r.stdout)
@@ -150,7 +159,8 @@ def _unregister_windows(dry_run: bool) -> dict:
     cmd = ["schtasks", "/Delete", "/TN", TASK_NAME, "/F"]
     if dry_run:
         return {"os": "windows", "command": subprocess.list2cmdline(cmd)}
-    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       creationflags=_NO_WINDOW)
     return {"os": "windows", "removed": r.returncode == 0, "error": r.stderr.strip() or None}
 
 

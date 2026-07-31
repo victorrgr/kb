@@ -34,6 +34,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
+
+# See scheduler._NO_WINDOW: the manager runs console-less, so every console
+# child (git.exe here) would otherwise pop its own window on each status poll.
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 sys.path.insert(0, str(HERE))
 
 import deploy            # noqa: E402
@@ -343,6 +347,7 @@ def _git_at(cwd: Path, *args, timeout: int = 60):
     return subprocess.run(
         ["git", *args], cwd=str(cwd), capture_output=True, text=True,
         timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        creationflags=_NO_WINDOW,
     )
 
 
